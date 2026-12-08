@@ -49,7 +49,7 @@
       "defense_line": 1300.0
     }
   ],
-  "schedule_slots": ["09:26", "10:05", "13:35", "14:35", "15:05"],
+  "schedule_slots": ["09:26", "10:05", "10:45", "11:20", "13:35", "14:35", "15:05"],
   "poll_interval_seconds": 30,
   "alert_cooldown_minutes": 15,
   "surge_drop_alert": {
