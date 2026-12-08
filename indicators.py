@@ -176,3 +176,28 @@ def calc_indicators(klines: list[dict]) -> dict:
 def fetch_us_overnight() -> dict:
     """Fetch US Nasdaq & NVDA overnight quotes for pre-market mapping."""
     return fetch_realtime_quotes(["usIXIC", "usNVDA"])
+
+
+def fetch_live_news(page_size: int = 25) -> list[dict]:
+    """Fetch 7x24 live Chinese financial news flashes from Sina Finance."""
+    url = (
+        f"https://zhibo.sina.com.cn/api/zhibo/feed?"
+        f"page=1&page_size={page_size}&zhibo_id=152&tag_id=0&dire=f&dpc=1"
+    )
+    try:
+        raw = _http_get(url, encoding="utf-8", retries=2)
+        data = json.loads(raw)
+        items = data.get("result", {}).get("data", {}).get("feed", {}).get("list", [])
+        out = []
+        for it in items:
+            text = (it.get("rich_text") or "").strip()
+            if not text:
+                continue
+            out.append({
+                "id": str(it.get("id", "")),
+                "time": it.get("create_time", ""),
+                "text": text,
+            })
+        return out
+    except Exception:
+        return []
