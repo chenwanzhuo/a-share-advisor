@@ -573,9 +573,9 @@ def run_cloud_once(cfg: dict):
         log(f"[CLOUD] 当前北京时间 {now.strftime('%H:%M')} 非交易时段，结束。")
         return
 
-    # Smart quota mode: 6 minutes per slot (~87 min/day, ~1,830 min/month < 2,000 min free private repo limit)
-    log(f"[CLOUD] 开启 6 分钟盘中高频盯盘 + 快讯雷达 ({now.strftime('%H:%M')})...")
-    end_ts = time.time() + 6 * 60
+    # Continuous real-time watch for 19.5 minutes (30s polling) to achieve seamless 0-gap relay (Public repo = unlimited free minutes)
+    log(f"[CLOUD] 开启 19.5 分钟无缝实时高频盯盘 + 快讯雷达 ({now.strftime('%H:%M')})...")
+    end_ts = time.time() + 19 * 60 + 30
     last_alert = {}
     price_history = {}
     seen_news = set()
