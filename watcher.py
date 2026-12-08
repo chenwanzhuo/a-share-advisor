@@ -573,9 +573,9 @@ def run_cloud_once(cfg: dict):
         log(f"[CLOUD] 当前北京时间 {now.strftime('%H:%M')} 非交易时段，结束。")
         return
 
-    # Continuous real-time watch for 14 minutes (30s polling) to catch rapid surge/drop & breaking news
-    log(f"[CLOUD] 开启 14 分钟实时高频盯盘 + 快讯雷达 ({now.strftime('%H:%M')})...")
-    end_ts = time.time() + 14 * 60
+    # Continuous real-time watch for 19.5 minutes (30s polling) to achieve seamless 0-gap relay
+    log(f"[CLOUD] 开启 19.5 分钟无缝实时高频盯盘 + 快讯雷达 ({now.strftime('%H:%M')})...")
+    end_ts = time.time() + 19 * 60 + 30
     last_alert = {}
     price_history = {}
     seen_news = set()
