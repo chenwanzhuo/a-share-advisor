@@ -538,39 +538,44 @@ def check_intraday_alerts(cfg: dict, last_alert: dict, now: datetime.datetime, p
 
 
 def run_cloud_once(cfg: dict):
-    """Cloud mode for GitHub Actions: sends slot brief + watches live for up to 14 minutes during trading hours."""
+    """Cloud mode for GitHub Actions: strictly silent outside A-share trading hours."""
     now = now_bj()
     hm = now.hour * 100 + now.minute
-    is_manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
 
-    # Wide tolerance windows; prioritize Beijing time slot labels even when triggered via cron-job.org (workflow_dispatch)
+    # Strict market-hours gate: completely silent on weekends, lunch break, and after 15:18
+    if not is_trading_day(now):
+        log(f"[CLOUD] 周末休市 ({now.strftime('%Y-%m-%d %H:%M')})，静默退出。")
+        return
+    if hm < 915 or (1133 <= hm < 1300) or hm > 1518:
+        log(f"[CLOUD] 非交易时段 ({now.strftime('%H:%M')})，静默退出，不打扰。")
+        return
+
+    # 7 fixed brief slots (non-overlapping 15-min windows so each slot pushes once)
     slot_label = None
-    if 915 <= hm <= 955:
+    if 920 <= hm <= 934:
         slot_label = "盘前简报"
-    elif 956 <= hm <= 1035:
+    elif 1000 <= hm <= 1014:
         slot_label = "早盘验收"
-    elif 1036 <= hm <= 1105:
+    elif 1040 <= hm <= 1054:
         slot_label = "上午盘中"
-    elif 1106 <= hm <= 1140:
+    elif 1118 <= hm <= 1132:
         slot_label = "午盘收盘前"
-    elif 1300 <= hm <= 1415:
-        slot_label = "午后巡检"
-    elif 1416 <= hm <= 1455:
+    elif 1320 <= hm <= 1339:
+        slot_label = "午后开盘"
+    elif 1420 <= hm <= 1439:
         slot_label = "尾盘决策"
-    elif 1456 <= hm <= 1600:
+    elif 1500 <= hm <= 1518:
         slot_label = "盘后复盘"
-    elif is_manual:
-        slot_label = "手动云端体检"
 
     if slot_label:
         title, md = build_v4_report(cfg, slot_label)
         log(f"[CLOUD] 发送定时简报: {slot_label}")
         send_wechat(cfg, title, md)
-        if slot_label == "手动云端体检" or hm >= 1500:
+        if hm >= 1500:
             return
 
     if not in_trading_hours(now):
-        log(f"[CLOUD] 当前北京时间 {now.strftime('%H:%M')} 非交易时段，结束。")
+        log(f"[CLOUD] 当前北京时间 {now.strftime('%H:%M')} 非盘中交易时段，结束。")
         return
 
     # Continuous real-time watch for 19.5 minutes (30s polling) to achieve seamless 0-gap relay (Public repo = unlimited free minutes)
