@@ -1,0 +1,55 @@
+{
+  "push": {
+    "provider": "dingtalk",
+    "dingtalk_webhook": "",
+    "dingtalk_secret": "",
+    "pushplus_token": "",
+    "serverchan_key": ""
+  },
+  "account": {
+    "cash": 24152.0,
+    "peak_equity": 24750.0,
+    "max_single_loss_yuan": 350.0,
+    "max_drawdown_pct": 5.0
+  },
+  "holdings": [],
+  "watchlist": [
+    {
+      "code": "sz159516",
+      "name": "半导体设备ETF",
+      "role": "核心底仓ETF",
+      "buy_low": 0.535,
+      "buy_high": 0.555,
+      "stop_loss": 0.520,
+      "suggest_shares": 10000
+    },
+    {
+      "code": "sh603019",
+      "name": "中科曙光",
+      "role": "国产算力抗跌王",
+      "buy_low": 77.50,
+      "buy_high": 79.20,
+      "stop_loss": 75.50,
+      "suggest_shares": 100
+    },
+    {
+      "code": "sh600584",
+      "name": "长电科技",
+      "role": "先进封装弹性龙头",
+      "buy_low": 54.20,
+      "buy_high": 55.80,
+      "stop_loss": 52.50,
+      "suggest_shares": 100
+    }
+  ],
+  "off_market_anchors": [
+    {
+      "code": "sh000688",
+      "name": "科创50",
+      "defense_line": 1300.0
+    }
+  ],
+  "schedule_slots": ["09:26", "10:05", "13:35", "14:35", "15:05"],
+  "poll_interval_seconds": 60,
+  "alert_cooldown_minutes": 30
+}
