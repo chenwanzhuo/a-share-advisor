@@ -521,23 +521,24 @@ def run_cloud_once(cfg: dict):
     hm = now.hour * 100 + now.minute
     is_manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
 
+    # Wide tolerance windows so GitHub Actions 10~25 min cron delays never miss a brief
     slot_label = None
-    if 920 <= hm <= 935:
-        slot_label = "盘前简报"
-    elif 1000 <= hm <= 1015:
-        slot_label = "早盘验收"
-    elif 1040 <= hm <= 1055:
-        slot_label = "上午盘中"
-    elif 1115 <= hm <= 1129:
-        slot_label = "午盘收盘前"
-    elif 1330 <= hm <= 1345:
-        slot_label = "午后开盘"
-    elif 1430 <= hm <= 1445:
-        slot_label = "尾盘决策"
-    elif 1500 <= hm <= 1525:
-        slot_label = "盘后复盘"
-    elif is_manual:
+    if is_manual:
         slot_label = "手动云端体检"
+    elif 915 <= hm <= 955:
+        slot_label = "盘前简报"
+    elif 956 <= hm <= 1035:
+        slot_label = "早盘验收"
+    elif 1036 <= hm <= 1105:
+        slot_label = "上午盘中"
+    elif 1106 <= hm <= 1140:
+        slot_label = "午盘收盘前"
+    elif 1300 <= hm <= 1415:
+        slot_label = "午后巡检"
+    elif 1416 <= hm <= 1455:
+        slot_label = "尾盘决策"
+    elif 1456 <= hm <= 1600:
+        slot_label = "盘后复盘"
 
     if slot_label:
         title, md = build_v4_report(cfg, slot_label)
