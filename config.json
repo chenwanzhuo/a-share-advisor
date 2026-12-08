@@ -50,6 +50,22 @@
     }
   ],
   "schedule_slots": ["09:26", "10:05", "13:35", "14:35", "15:05"],
-  "poll_interval_seconds": 60,
-  "alert_cooldown_minutes": 30
+  "poll_interval_seconds": 30,
+  "alert_cooldown_minutes": 15,
+  "surge_drop_alert": {
+    "window_minutes": 5,
+    "stock_pct": 2.0,
+    "etf_pct": 1.0,
+    "index_pct": 0.6
+  },
+  "news_radar": {
+    "enabled": true,
+    "lookback_minutes": 20,
+    "keywords": [
+      "美联储", "降息", "加息", "非农", "证监会", "国常会", "政治局",
+      "中央经济工作", "印花税", "平准", "关税", "出口管制",
+      "半导体", "光刻机", "国产替代", "先进封装", "算力", "英伟达",
+      "海光信息", "中科曙光", "长电科技", "科创50"
+    ]
+  }
 }
