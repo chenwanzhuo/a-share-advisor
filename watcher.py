@@ -444,6 +444,7 @@ def check_intraday_alerts(cfg: dict, last_alert: dict, now: datetime.datetime, p
         ["sh000001", "sz399006", "sh000688"]
         + [w["code"] for w in cfg.get("watchlist", [])]
         + [h["code"] for h in cfg.get("holdings", [])]
+        + [o["code"] for o in cfg.get("pending_orders", [])]
     )
     quotes = fetch_realtime_quotes(list(dict.fromkeys(codes)))
     now_ts = time.time()
@@ -453,6 +454,27 @@ def check_intraday_alerts(cfg: dict, last_alert: dict, now: datetime.datetime, p
 
     def can_fire(key: str) -> bool:
         return (now_ts - last_alert.get(key, 0)) >= cooldown
+
+    # 0. Pending limit order price-hit alerts
+    for o in cfg.get("pending_orders", []):
+        q = quotes.get(o["code"])
+        if not q or q["price"] <= 0:
+            continue
+        p = q["price"]
+        side = o.get("side", "buy")
+        target_p = o["price"]
+        hit = (side == "buy" and p <= target_p) or (side == "sell" and p >= target_p)
+        if hit:
+            k = f"order_{side}_{o['code']}_{target_p}"
+            if can_fire(k):
+                last_alert[k] = now_ts
+                act = "买入挂单" if side == "buy" else "卖出挂单"
+                msg = (
+                    f"🔔 **挂单到价提醒：{o['name']}({o['code']})**\n"
+                    f"- 现价 `{p:.3f}` ({q['chg_pct']:+.2f}%) 已触及你的 **{act}价 `{target_p}`**（{o['shares']} 股）！\n"
+                    f"- 请立刻查看券商 APP 确认是否已成交，成交后告诉我更新云端持仓。"
+                )
+                send_wechat(cfg, f"🔔 挂单到价: {o['name']} {p:.3f}", msg)
 
     # 1. Holdings stop-loss / take-profit alerts
     for h in cfg.get("holdings", []):
