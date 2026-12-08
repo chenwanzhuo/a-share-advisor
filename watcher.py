@@ -543,11 +543,9 @@ def run_cloud_once(cfg: dict):
     hm = now.hour * 100 + now.minute
     is_manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
 
-    # Wide tolerance windows so GitHub Actions 10~25 min cron delays never miss a brief
+    # Wide tolerance windows; prioritize Beijing time slot labels even when triggered via cron-job.org (workflow_dispatch)
     slot_label = None
-    if is_manual:
-        slot_label = "手动云端体检"
-    elif 915 <= hm <= 955:
+    if 915 <= hm <= 955:
         slot_label = "盘前简报"
     elif 956 <= hm <= 1035:
         slot_label = "早盘验收"
@@ -561,12 +559,14 @@ def run_cloud_once(cfg: dict):
         slot_label = "尾盘决策"
     elif 1456 <= hm <= 1600:
         slot_label = "盘后复盘"
+    elif is_manual:
+        slot_label = "手动云端体检"
 
     if slot_label:
         title, md = build_v4_report(cfg, slot_label)
         log(f"[CLOUD] 发送定时简报: {slot_label}")
         send_wechat(cfg, title, md)
-        if is_manual or hm >= 1500:
+        if slot_label == "手动云端体检" or hm >= 1500:
             return
 
     if not in_trading_hours(now):
