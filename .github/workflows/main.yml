@@ -1,0 +1,29 @@
+name: AI Stock Watcher v4.0 (A股云端盯盘员)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '25 1 * * 1-5'
+    - cron: '5,25,45 2 * * 1-5'
+    - cron: '5,25 3 * * 1-5'
+    - cron: '35 5 * * 1-5'
+    - cron: '5,20,35 6 * * 1-5'
+    - cron: '5 7 * * 1-5'
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run AI Stock Watcher (Cloud Mode)
+        env:
+          DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
+          DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}
+        run: python watcher.py --cloud
