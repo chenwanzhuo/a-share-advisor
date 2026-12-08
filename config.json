@@ -13,6 +13,15 @@
     "max_drawdown_pct": 5.0
   },
   "holdings": [],
+  "pending_orders": [
+    {
+      "code": "sz159516",
+      "name": "半导体设备ETF",
+      "side": "buy",
+      "price": 0.575,
+      "shares": 10000
+    }
+  ],
   "watchlist": [
     {
       "code": "sz159516",
