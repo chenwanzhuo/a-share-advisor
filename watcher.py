@@ -13,6 +13,7 @@ import urllib.request
 from indicators import (
     calc_indicators,
     fetch_daily_klines,
+    fetch_live_news,
     fetch_realtime_quotes,
     fetch_us_overnight,
 )
@@ -243,9 +244,119 @@ def build_v4_report(cfg: dict, slot_label: str = "实盘巡检") -> tuple[str, s
     return title, "\n".join(lines)
 
 
-def check_intraday_alerts(cfg: dict, last_alert: dict, now: datetime.datetime):
-    """Minute-by-minute real-time trigger scanner with v4.0 rules."""
-    cooldown = cfg.get("alert_cooldown_minutes", 30) * 60
+def check_surge_and_drop(cfg: dict, quotes: dict, price_history: dict, last_alert: dict, now_ts: float):
+    """Detect rapid surge or sharp drop within a rolling 5-minute window."""
+    sd = cfg.get("surge_drop_alert", {})
+    win_sec = sd.get("window_minutes", 5) * 60
+    cooldown = cfg.get("alert_cooldown_minutes", 15) * 60
+    idx_set = {"sh000001", "sz399006", "sh000688"}
+
+    for code, q in quotes.items():
+        p = q.get("price", 0)
+        if p <= 0:
+            continue
+        hist = price_history.setdefault(code, [])
+        hist.append((now_ts, p))
+        # Prune points older than window
+        cutoff = now_ts - win_sec
+        while len(hist) > 2 and hist[0][0] < cutoff:
+            hist.pop(0)
+        if len(hist) < 2:
+            continue
+
+        base_p = hist[0][1]
+        if base_p <= 0:
+            continue
+        delta_pct = (p / base_p - 1.0) * 100.0
+
+        if code in idx_set:
+            thresh = sd.get("index_pct", 0.6)
+        elif "ETF" in q.get("name", "").upper() or code.startswith(("sz159", "sh51", "sh56", "sh58")):
+            thresh = sd.get("etf_pct", 1.0)
+        else:
+            thresh = sd.get("stock_pct", 2.0)
+
+        if abs(delta_pct) >= thresh:
+            direction = "surge" if delta_pct > 0 else "drop"
+            key = f"sd_{direction}_{code}"
+            if (now_ts - last_alert.get(key, 0)) >= cooldown:
+                last_alert[key] = now_ts
+                emoji = "🚀 快速拉升" if delta_pct > 0 else "💥 快速砸盘"
+                tip = (
+                    "注意观察是否放量突破或远离分时均价（持仓可盯高抛反T，空仓严禁盲目追高）。"
+                    if delta_pct > 0
+                    else "急杀瞬间严禁接飞刀或恐慌针尖割肉，观察是否二次回踩企稳。"
+                )
+                msg = (
+                    f"{emoji}：**{q['name']}({code})**\n"
+                    f"- 短时异动：`{sd.get('window_minutes', 5)} 分钟内 {delta_pct:+.2f}%`（{base_p:.3f} → `{p:.3f}`）\n"
+                    f"- 当日涨跌：`{q['chg_pct']:+.2f}%` | 分时均价 `{q['avg_price']:.3f}` | 量比 `{q['vol_ratio']:.2f}`\n"
+                    f"- **v4.1 提示**：{tip}"
+                )
+                send_wechat(cfg, f"{emoji}: {q['name']} {delta_pct:+.2f}%", msg)
+
+
+def check_live_news_alerts(cfg: dict, seen_news: set, now: datetime.datetime):
+    """Scan Sina 7x24 live news for major bullish/bearish flashes."""
+    nr = cfg.get("news_radar", {})
+    if not nr.get("enabled", True):
+        return
+    lookback = nr.get("lookback_minutes", 20)
+    keywords = list(nr.get("keywords", []))
+    # Always include current holdings & watchlist names
+    for item in cfg.get("holdings", []) + cfg.get("watchlist", []):
+        nm = item.get("name", "").replace("ETF", "").strip()
+        if nm and nm not in keywords:
+            keywords.append(nm)
+
+    bull_words = ["利好", "大增", "暴增", "突破", "获批", "降息", "降准", "增持", "回购", "超预期", "重磅", "刺激", "国产替代"]
+    bear_words = ["利空", "暴跌", "减持", "立案", "调查", "制裁", "出口管制", "加息", "加征关税", "下调", "亏损", "风险警示"]
+
+    items = fetch_live_news(25)
+    for it in items:
+        nid = it["id"]
+        if not nid or nid in seen_news:
+            continue
+        # Time filter (Beijing time)
+        try:
+            nt = datetime.datetime.strptime(it["time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=BJ_TZ)
+            if (now - nt).total_seconds() > lookback * 60:
+                continue
+        except Exception:
+            pass
+
+        text = it["text"]
+        hit_kws = [kw for kw in keywords if kw in text]
+        if not hit_kws:
+            continue
+
+        is_bull = any(w in text for w in bull_words)
+        is_bear = any(w in text for w in bear_words)
+        # Only push if it matches a direct holding/watchlist name OR has clear major bullish/bearish sentiment
+        direct_names = [x.get("name", "").replace("ETF", "").strip() for x in cfg.get("holdings", []) + cfg.get("watchlist", [])]
+        is_direct = any(dn and dn in text for dn in direct_names)
+        if not (is_direct or is_bull or is_bear):
+            continue
+
+        seen_news.add(nid)
+        if is_bull and not is_bear:
+            tag = "🔥 重大利好快讯"
+        elif is_bear and not is_bull:
+            tag = "🚨 重大利空快讯"
+        else:
+            tag = "📰 核心主线快讯"
+
+        msg = (
+            f"**{tag}** ({it['time'][11:]})\n"
+            f"- 命中关键词：`{', '.join(hit_kws[:4])}`\n"
+            f"- 快讯内容：{text[:260]}"
+        )
+        send_wechat(cfg, f"{tag} | {hit_kws[0]}", msg)
+
+
+def check_intraday_alerts(cfg: dict, last_alert: dict, now: datetime.datetime, price_history: dict = None):
+    """Minute-by-minute real-time trigger scanner with v4.1 rules."""
+    cooldown = cfg.get("alert_cooldown_minutes", 15) * 60
     codes = (
         ["sh000001", "sz399006", "sh000688"]
         + [w["code"] for w in cfg.get("watchlist", [])]
@@ -253,6 +364,9 @@ def check_intraday_alerts(cfg: dict, last_alert: dict, now: datetime.datetime):
     )
     quotes = fetch_realtime_quotes(list(dict.fromkeys(codes)))
     now_ts = time.time()
+
+    if price_history is not None:
+        check_surge_and_drop(cfg, quotes, price_history, last_alert, now_ts)
 
     def can_fire(key: str) -> bool:
         return (now_ts - last_alert.get(key, 0)) >= cooldown
@@ -319,7 +433,7 @@ def check_intraday_alerts(cfg: dict, last_alert: dict, now: datetime.datetime):
 
 
 def run_cloud_once(cfg: dict):
-    """Single-run mode for GitHub Actions (Beijing timezone aware)."""
+    """Cloud mode for GitHub Actions: sends slot brief + watches live for up to 14 minutes during trading hours."""
     now = now_bj()
     hm = now.hour * 100 + now.minute
     is_manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
@@ -342,17 +456,40 @@ def run_cloud_once(cfg: dict):
         title, md = build_v4_report(cfg, slot_label)
         log(f"[CLOUD] 发送定时简报: {slot_label}")
         send_wechat(cfg, title, md)
-    elif in_trading_hours(now):
-        log(f"[CLOUD] 盘中静默巡检触价异动 ({now.strftime('%H:%M')})...")
-        check_intraday_alerts(cfg, {}, now)
-    else:
-        log(f"[CLOUD] 当前北京时间 {now.strftime('%H:%M')} 非交易时段，跳过。")
+        if is_manual or hm >= 1500:
+            return
+
+    if not in_trading_hours(now):
+        log(f"[CLOUD] 当前北京时间 {now.strftime('%H:%M')} 非交易时段，结束。")
+        return
+
+    # Continuous real-time watch for 14 minutes (30s polling) to catch rapid surge/drop & breaking news
+    log(f"[CLOUD] 开启 14 分钟实时高频盯盘 + 快讯雷达 ({now.strftime('%H:%M')})...")
+    end_ts = time.time() + 14 * 60
+    last_alert = {}
+    price_history = {}
+    seen_news = set()
+    news_tick = 0
+    poll_sec = cfg.get("poll_interval_seconds", 30)
+
+    while time.time() < end_ts:
+        cur = now_bj()
+        if not in_trading_hours(cur):
+            break
+        try:
+            check_intraday_alerts(cfg, last_alert, cur, price_history)
+            if news_tick % 4 == 0:  # Every ~2 minutes scan live news
+                check_live_news_alerts(cfg, seen_news, cur)
+            news_tick += 1
+        except Exception as e:
+            log(f"[CLOUD] 巡检异常: {e}")
+        time.sleep(poll_sec)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="A-Share AI Stock Watcher v4.0")
-    parser.add_argument("--once", action="store_true", help="Run one v4.0 scan immediately and exit")
-    parser.add_argument("--cloud", action="store_true", help="Single-run cloud mode for GitHub Actions")
+    parser = argparse.ArgumentParser(description="A-Share AI Stock Watcher v4.1")
+    parser.add_argument("--once", action="store_true", help="Run one v4.1 scan immediately and exit")
+    parser.add_argument("--cloud", action="store_true", help="Cloud mode for GitHub Actions")
     args = parser.parse_args()
 
     cfg = load_config()
@@ -370,9 +507,12 @@ def main():
         run_cloud_once(cfg)
         return
 
-    log("AI 盯盘员 v4.0 已启动，交易日自动巡检 + 实时触价预警运行中...")
+    log("AI 盯盘员 v4.1 已启动（30秒实时异动 + 重大快讯雷达 + 定时简报）...")
     sent_slots = set()
     last_alert = {}
+    price_history = {}
+    seen_news = set()
+    news_tick = 0
 
     while True:
         try:
@@ -395,9 +535,12 @@ def main():
                     send_wechat(cfg, title, md)
 
                 if in_trading_hours(now):
-                    check_intraday_alerts(cfg, last_alert, now)
+                    check_intraday_alerts(cfg, last_alert, now, price_history)
+                    if news_tick % 4 == 0:
+                        check_live_news_alerts(cfg, seen_news, now)
+                    news_tick += 1
 
-            time.sleep(cfg.get("poll_interval_seconds", 60))
+            time.sleep(cfg.get("poll_interval_seconds", 30))
         except KeyboardInterrupt:
             log("AI 盯盘员已手动停止。")
             sys.exit(0)
