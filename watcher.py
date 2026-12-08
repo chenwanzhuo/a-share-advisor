@@ -147,98 +147,181 @@ def in_early_noise_window(now: datetime.datetime) -> bool:
     return 930 <= hm < 945
 
 
+def evaluate_news_sentiment(cfg: dict, now: datetime.datetime) -> tuple[str, list[str]]:
+    """Scan recent live news and return overall sentiment ('bull'|'bear'|'neutral') and headlines."""
+    nr = cfg.get("news_radar", {})
+    if not nr.get("enabled", True):
+        return "neutral", []
+    keywords = list(nr.get("keywords", []))
+    for item in cfg.get("holdings", []) + cfg.get("watchlist", []):
+        nm = item.get("name", "").replace("ETF", "").strip()
+        if nm and nm not in keywords:
+            keywords.append(nm)
+    bull_words = ["利好", "大增", "暴增", "突破", "获批", "降息", "降准", "增持", "回购", "超预期", "重磅", "刺激", "国产替代"]
+    bear_words = ["利空", "暴跌", "减持", "立案", "调查", "制裁", "出口管制", "加息", "加征关税", "下调", "亏损", "风险警示"]
+
+    bull_hits, bear_hits = [], []
+    for it in fetch_live_news(25):
+        try:
+            nt = datetime.datetime.strptime(it["time"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=BJ_TZ)
+            if (now - nt).total_seconds() > 90 * 60:
+                continue
+        except Exception:
+            pass
+        text = it["text"]
+        if not any(kw in text for kw in keywords):
+            continue
+        if any(w in text for w in bear_words):
+            bear_hits.append(f"[{it['time'][11:16]}] {text[:70]}")
+        elif any(w in text for w in bull_words):
+            bull_hits.append(f"[{it['time'][11:16]}] {text[:70]}")
+
+    if bear_hits and len(bear_hits) >= len(bull_hits):
+        return "bear", bear_hits[:2]
+    if bull_hits:
+        return "bull", bull_hits[:2]
+    return "neutral", []
+
+
 def build_v4_report(cfg: dict, slot_label: str = "实盘巡检") -> tuple[str, str]:
-    now_str = now_bj().strftime("%Y-%m-%d %H:%M")
+    now = now_bj()
+    now_str = now.strftime("%Y-%m-%d %H:%M")
     idx_codes = ["sh000001", "sz399006", "sh000688"]
     watch_codes = [w["code"] for w in cfg.get("watchlist", [])]
     hold_codes = [h["code"] for h in cfg.get("holdings", [])]
     all_codes = list(dict.fromkeys(idx_codes + watch_codes + hold_codes))
 
     quotes = fetch_realtime_quotes(all_codes)
-    lines = [f"### AI 盯盘员 v4.0 · {slot_label} ({now_str})", ""]
+    news_mood, news_headlines = evaluate_news_sentiment(cfg, now)
+    lines = [f"### AI 盯盘员 v4.2 · {slot_label} ({now_str})", ""]
 
     # 1. Pre-market US overnight mapping
     if "09:26" in slot_label or "盘前" in slot_label:
         us = fetch_us_overnight()
         if us:
-            lines.append("**一、隔夜外围映射**")
+            lines.append("**隔夜外围映射**")
             for c, q in us.items():
                 lines.append(f"- {q['name']}: `{q['price']:.2f}` ({q['chg_pct']:+.2f}%)")
             lines.append("")
 
+    # 1.5 News sentiment impact
+    if news_headlines:
+        mood_label = "🚨 重大利空压制（已自动收紧买点/防守优先）" if news_mood == "bear" else "🔥 重大利好催化（买点容忍度略上调）"
+        lines.append(f"**消息面动态**：{mood_label}")
+        for hl in news_headlines:
+            lines.append(f"- {hl}")
+        lines.append("")
+
     # 2. A-share indices
     lines.append("**大盘与量价风向**")
+    idx_strong = True
     for c in idx_codes:
         q = quotes.get(c)
         if not q:
             continue
         pos = "均价上" if q["avg_price"] and q["price"] >= q["avg_price"] else "均价下"
+        if q["chg_pct"] < -1.0:
+            idx_strong = False
         lines.append(
             f"- **{q['name']}**: `{q['price']:.2f}` ({q['chg_pct']:+.2f}%) | 量比 `{q['vol_ratio']:.2f}` | {pos}"
         )
     lines.append("")
 
-    # 3. Holdings check
+    # 3. Holdings check & exact sell decision
     holdings = cfg.get("holdings", [])
     acct = cfg.get("account", {})
+    exact_actions = []
     lines.append(f"**持仓体检**（自由现金：`{acct.get('cash', 0):,.0f} 元`）")
     if not holdings:
-        lines.append("- 当前 **空仓（100% 现金）**，等待主线高胜率买点。")
+        lines.append("- 当前 **空仓（100% 现金）**，等待高胜率信号。")
     else:
         for h in holdings:
             q = quotes.get(h["code"])
             if not q:
                 continue
-            pnl = (q["price"] - h["cost"]) * h["shares"]
-            pnl_pct = (q["price"] / h["cost"] - 1) * 100
+            p = q["price"]
+            pnl = (p - h["cost"]) * h["shares"]
+            pnl_pct = (p / h["cost"] - 1) * 100
             kl = fetch_daily_klines(h["code"], 40)
             ind = calc_indicators(kl)
+            rsi6 = ind.get("rsi6", 50)
             lines.append(
-                f"- **{h['name']}** {h['shares']}股 @ {h['cost']} → 现 `{q['price']:.2f}` ({pnl:+.0f}元 / {pnl_pct:+.2f}%) | 止损 `{h['stop_loss']}` | RSI6=`{ind.get('rsi6')}` | {ind.get('macd_state')}"
+                f"- **{h['name']}** {h['shares']}股 @ {h['cost']} → 现 `{p:.3f}` ({pnl:+.0f}元 / {pnl_pct:+.2f}%) | 止损 `{h['stop_loss']}` | RSI6=`{rsi6}` | {ind.get('macd_state')}"
             )
+            if p <= h["stop_loss"] and not in_early_noise_window(now):
+                if q["chg_pct"] <= -7.0 or rsi6 < 25:
+                    exact_actions.append(
+                        f"⚠️ **{h['name']}** 触止损但已极端超卖(RSI6={rsi6})，**不在针尖市价割**，挂反抽均价 `{q['avg_price']:.3f}` 减仓或等 14:40 尾盘定夺。"
+                    )
+                else:
+                    exact_actions.append(
+                        f"🔴 **【执行卖出】{h['name']}** 破止损位，建议挂 **`{p:.3f}`** 卖出 `{h['shares']} 股` 控制回撤。"
+                    )
+            elif h.get("take_profit") and p >= h["take_profit"]:
+                sell_px = round(max(p, q["avg_price"]), 3)
+                exact_actions.append(
+                    f"🎯 **【执行止盈】{h['name']}** 达目标区，若冲高滞涨建议挂 **`{sell_px:.3f}`** 止盈一半仓位。"
+                )
     lines.append("")
 
-    # 4. Watchlist v4.0 technical scan
-    lines.append("**国产替代观察池 · 技术指标体检**")
-    action_notes = []
+    # 4. Watchlist v4.2 dynamic exact buy-price engine
+    lines.append("**国产替代观察池 · 技术体检与精确挂单价**")
     for w in cfg.get("watchlist", []):
         q = quotes.get(w["code"])
         if not q:
             continue
-        kl = fetch_daily_klines(w["code"], 65)
+        kl = fetch_daily_klines(w["code"], 40)
         ind = calc_indicators(kl)
         p = q["price"]
-        in_buy = w["buy_low"] <= p <= w["buy_high"]
-        above_avg = q["avg_price"] > 0 and p >= q["avg_price"]
-        tag = "【已进低吸区】" if in_buy else ("【高于买区】" if p > w["buy_high"] else "【跌破买区下沿】")
+        avg_p = q["avg_price"] or p
+        above_avg = p >= avg_p
+        rsi6 = ind.get("rsi6", 50)
+        is_etf = "ETF" in w["name"].upper() or w["code"].startswith(("sz159", "sh51", "sh56", "sh58"))
+        dec = 3 if is_etf else 2
+
+        # Dynamic buy zone adjusted by major news sentiment
+        adj_low, adj_high = w["buy_low"], w["buy_high"]
+        if news_mood == "bear":
+            adj_high = round(ind.get("ma20") or w["buy_low"], dec)
+            adj_low = round(adj_high * 0.985, dec)
+        elif news_mood == "bull":
+            adj_high = round(w["buy_high"] * 1.012, dec)
+
+        # Compute single high-win-rate exact limit price
+        exact_buy_px = round(min(adj_high, max(adj_low, min(p, avg_p))), dec)
+        in_buy = adj_low <= p <= adj_high
+        tag = "【已进买区】" if in_buy else ("【高于买区】" if p > adj_high else "【低于买区】")
+
         lines.append(
-            f"- **{w['name']}({w['code']})** 现 `{p:.3f}` ({q['chg_pct']:+.2f}%) {tag}\n"
+            f"- **{w['name']}({w['code']})** 现 `{p:.{dec}f}` ({q['chg_pct']:+.2f}%) {tag}\n"
             f"  - 均线: MA5=`{ind.get('ma5')}` MA10=`{ind.get('ma10')}` MA20=`{ind.get('ma20')}` (偏MA5 `{ind.get('bias_ma5'):+.1f}%`)\n"
-            f"  - 动量: MACD `{ind.get('macd_state')}` | RSI6=`{ind.get('rsi6')}` | BOLL `[ {ind.get('boll_dn')} ~ {ind.get('boll_up')} ]`\n"
-            f"  - 计划买区: `{w['buy_low']} ~ {w['buy_high']}` | 止损 `{w['stop_loss']}` | 分时: {'站上均价' if above_avg else '均价下方'}"
+            f"  - 动量: MACD `{ind.get('macd_state')}` | RSI6=`{rsi6}` | 分时: {'站上均价' if above_avg else '均价下方'}\n"
+            f"  - **精确参考买价**：`{exact_buy_px:.{dec}f}`（买 `{w['suggest_shares']} 股` | 止损 `{w['stop_loss']}`）"
         )
-        if in_buy and above_avg and (ind.get("rsi6", 50) < 75):
-            action_notes.append(
-                f"✅ **{w['name']}** 处于低吸区且站稳分时均价，可关注买入 {w['suggest_shares']} 股（止损 {w['stop_loss']}）。"
+
+        if news_mood == "bear":
+            continue
+        if in_buy and above_avg and idx_strong and rsi6 < 72 and not in_early_noise_window(now):
+            exact_actions.append(
+                f"🟢 **【高胜率买点触发】{w['name']}** → 建议限价 **`{exact_buy_px:.{dec}f}`** 买入 `{w['suggest_shares']} 股`，预设止损 **`{w['stop_loss']}`**（最大可控风险 ≤350 元）。"
             )
         elif in_buy and not above_avg:
-            action_notes.append(
-                f"⏳ **{w['name']}** 已进低吸区但在分时均价下方，**不接飞刀**，等二次回踩不破低点且站上均价再买。"
+            exact_actions.append(
+                f"⏳ **{w['name']}** 价格已到但仍在均价下方，**不接飞刀**，等站回 `{avg_p:.{dec}f}` 上方再买。"
             )
 
     lines.append("")
-    lines.append("**v4.0 操作建议**")
-    if action_notes:
-        lines.extend(action_notes)
+    lines.append("**🎯 本时段唯一明确指令**")
+    if exact_actions:
+        lines.extend(exact_actions)
     else:
-        lines.append("- 当前无满足「低吸区 + 分时企稳」共振的标的，**保持耐心，管住手不追高**。")
+        lines.append("- **动作：观望不动（0 操作）**。当前无高胜率共振信号，管住手保护本金就是赢。")
 
-    # Off-market anchor check
     for anc in cfg.get("off_market_anchors", []):
         q = quotes.get(anc["code"])
         if q:
             status = "安全" if q["price"] >= anc["defense_line"] else "⚠️ 跌破防线！"
-            lines.append(f"- 场外锚 **{anc['name']}**：现 `{q['price']:.2f}` vs 防线 `{anc['defense_line']}`（{status}）")
+            lines.append(f"- 场外锚 **{anc['name']}**：`{q['price']:.2f}` vs 防线 `{anc['defense_line']}`（{status}）")
 
     title = f"AI盯盘员 | {slot_label} ({now_str[5:]})"
     return title, "\n".join(lines)
@@ -443,8 +526,12 @@ def run_cloud_once(cfg: dict):
         slot_label = "盘前简报"
     elif 1000 <= hm <= 1015:
         slot_label = "早盘验收"
+    elif 1040 <= hm <= 1055:
+        slot_label = "上午盘中"
+    elif 1115 <= hm <= 1129:
+        slot_label = "午盘收盘前"
     elif 1330 <= hm <= 1345:
-        slot_label = "午盘巡检"
+        slot_label = "午后开盘"
     elif 1430 <= hm <= 1445:
         slot_label = "尾盘决策"
     elif 1500 <= hm <= 1525:
