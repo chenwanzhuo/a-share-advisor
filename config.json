@@ -7,12 +7,22 @@
     "serverchan_key": ""
   },
   "account": {
-    "cash": 24152.0,
+    "cash": 18397.0,
     "peak_equity": 24750.0,
     "max_single_loss_yuan": 350.0,
     "max_drawdown_pct": 5.0
   },
-  "holdings": [],
+  "holdings": [
+    {
+      "code": "sz159516",
+      "name": "半导体设备ETF",
+      "shares": 10000,
+      "cost": 0.5755,
+      "stop_loss": 0.543,
+      "take_profit": 0.608,
+      "buy_date": "2026-12-09"
+    }
+  ],
   "pending_orders": [],
   "watchlist": [
     {
